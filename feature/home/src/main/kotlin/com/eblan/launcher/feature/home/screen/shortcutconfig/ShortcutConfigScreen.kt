@@ -60,11 +60,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
@@ -73,7 +72,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.round
 import coil3.compose.AsyncImage
 import com.eblan.launcher.designsystem.component.VerticalSlideReveal
 import com.eblan.launcher.designsystem.icon.EblanLauncherIcons
@@ -87,11 +85,14 @@ import com.eblan.launcher.domain.model.launcherapps.EblanUser
 import com.eblan.launcher.domain.model.shortcutconfig.EblanShortcutConfig
 import com.eblan.launcher.domain.model.userdata.EblanAction
 import com.eblan.launcher.domain.model.userdata.EblanActionType
+import com.eblan.launcher.feature.home.component.LayoutCoordinatesHolder
 import com.eblan.launcher.feature.home.component.ScreenEffect
+import com.eblan.launcher.feature.home.component.captureGraphicsLayer
+import com.eblan.launcher.feature.home.component.captureLayoutCoordinates
 import com.eblan.launcher.feature.home.component.getEblanUserTypeTitle
+import com.eblan.launcher.feature.home.component.rememberGraphicsLayerCaptureState
 import com.eblan.launcher.feature.home.component.rememberNestedScrollConnectionEffect
 import com.eblan.launcher.feature.home.model.Drag
-import com.eblan.launcher.feature.home.model.OverlayContent
 import com.eblan.launcher.feature.home.model.SharedElementKey
 import kotlinx.coroutines.launch
 import kotlin.uuid.Uuid
@@ -120,7 +121,7 @@ internal fun ShortcutConfigScreen(
     onUpdateIsVisibleOverlay: (Boolean) -> Unit,
     onDragShortcutConfig: (
         gridItem: GridItem,
-        overlayContent: OverlayContent,
+        imageBitmap: ImageBitmap?,
         intOffset: IntOffset,
         intSize: IntSize,
         sharedElementKey: SharedElementKey,
@@ -312,7 +313,7 @@ private fun EblanShortcutConfigsPage(
     onVerticalDrag: (Float) -> Unit,
     onDragShortcutConfig: (
         gridItem: GridItem,
-        overlayContent: OverlayContent,
+        imageBitmap: ImageBitmap?,
         intOffset: IntOffset,
         intSize: IntSize,
         sharedElementKey: SharedElementKey,
@@ -376,7 +377,7 @@ private fun EblanApplicationInfoItem(
     // Actions
     onDragShortcutConfig: (
         gridItem: GridItem,
-        overlayContent: OverlayContent,
+        imageBitmap: ImageBitmap?,
         intOffset: IntOffset,
         intSize: IntSize,
         sharedElementKey: SharedElementKey,
@@ -452,7 +453,7 @@ private fun EblanShortcutConfigItem(
     // Actions
     onDragShortcutConfig: (
         gridItem: GridItem,
-        overlayContent: OverlayContent,
+        imageBitmap: ImageBitmap?,
         intOffset: IntOffset,
         intSize: IntSize,
         sharedElementKey: SharedElementKey,
@@ -460,33 +461,49 @@ private fun EblanShortcutConfigItem(
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    var intOffset by remember { mutableStateOf(IntOffset.Zero) }
-    var intSize by remember { mutableStateOf(IntSize.Zero) }
+    val scope = rememberCoroutineScope()
+
+    val coordinatesHolder = remember { LayoutCoordinatesHolder() }
+
+    val graphicsLayerCaptureState = rememberGraphicsLayerCaptureState()
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(EblanSpacing.extraLarge)
-            .pointerInput(
-                key1 = isVisibleOverlay,
-                key2 = gridItemSettings,
-            ) {
-                detectTapGestures(
-                    onLongPress = {
-                        handleOnLongPress(
-                            // Configuration
-                            eblanShortcutConfig = eblanShortcutConfig,
-                            gridItemSettings = gridItemSettings,
-                            // Layout
-                            intOffset = intOffset,
-                            intSize = intSize,
-                            // Controller
-                            keyboardController = keyboardController,
-                            // Callbacks
-                            onDragShortcutConfig = onDragShortcutConfig,
+            .run {
+                if (!isVisibleOverlay) {
+                    pointerInput(
+                        eblanShortcutConfig,
+                        gridItemSettings,
+                        onDragShortcutConfig,
+                    ) {
+                        detectTapGestures(
+                            onLongPress = {
+                                val intOffset = coordinatesHolder.positionInRootOrZero()
+                                val intSize = coordinatesHolder.sizeOrZero()
+
+                                scope.launch {
+                                    handleOnLongPress(
+                                        // Configuration
+                                        eblanShortcutConfig = eblanShortcutConfig,
+                                        gridItemSettings = gridItemSettings,
+                                        // Graphics and Layout
+                                        imageBitmap = graphicsLayerCaptureState.capture(),
+                                        intOffset = intOffset,
+                                        intSize = intSize,
+                                        // Controller
+                                        keyboardController = keyboardController,
+                                        // Callbacks
+                                        onDragShortcutConfig = onDragShortcutConfig,
+                                    )
+                                }
+                            },
                         )
-                    },
-                )
+                    }
+                } else {
+                    this
+                }
             },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -496,11 +513,8 @@ private fun EblanShortcutConfigItem(
             contentDescription = null,
             modifier = Modifier
                 .size(gridItemSettings.iconSize.dp)
-                .onGloballyPositioned { currentLayoutCoordinates ->
-                    intOffset = currentLayoutCoordinates.positionInRoot().round()
-
-                    intSize = currentLayoutCoordinates.size
-                },
+                .captureLayoutCoordinates(coordinatesHolder)
+                .captureGraphicsLayer(graphicsLayerCaptureState),
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -517,7 +531,8 @@ private fun handleOnLongPress(
     // Configuration
     eblanShortcutConfig: EblanShortcutConfig,
     gridItemSettings: GridItemSettings,
-    // Layout
+    // Graphics and Layout
+    imageBitmap: ImageBitmap?,
     intOffset: IntOffset,
     intSize: IntSize,
     // Controller
@@ -525,7 +540,7 @@ private fun handleOnLongPress(
     // Callbacks
     onDragShortcutConfig: (
         gridItem: GridItem,
-        overlayContent: OverlayContent,
+        imageBitmap: ImageBitmap?,
         intOffset: IntOffset,
         intSize: IntSize,
         sharedElementKey: SharedElementKey,
@@ -543,7 +558,7 @@ private fun handleOnLongPress(
 
     onDragShortcutConfig(
         gridItem,
-        OverlayContent.Icon(model = eblanShortcutConfig.activityIcon),
+        imageBitmap,
         intOffset,
         intSize,
         SharedElementKey(

@@ -36,17 +36,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
@@ -56,7 +54,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
-import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest.Builder
@@ -71,13 +68,15 @@ import com.eblan.launcher.domain.model.userdata.BackgroundColor
 import com.eblan.launcher.domain.model.userdata.TextColor
 import com.eblan.launcher.domain.usecase.util.FOLDER_PREVIEW_COLUMNS
 import com.eblan.launcher.domain.usecase.util.FOLDER_PREVIEW_ROWS
+import com.eblan.launcher.feature.home.component.LayoutCoordinatesHolder
 import com.eblan.launcher.feature.home.component.PreviewFolderGridLayout
+import com.eblan.launcher.feature.home.component.captureGraphicsLayer
+import com.eblan.launcher.feature.home.component.captureLayoutCoordinates
 import com.eblan.launcher.feature.home.component.gridItemSharedElement
+import com.eblan.launcher.feature.home.component.rememberGraphicsLayerCaptureState
 import com.eblan.launcher.feature.home.model.Drag
-import com.eblan.launcher.feature.home.model.OverlayContent
 import com.eblan.launcher.feature.home.model.SharedElementKey
 import com.eblan.launcher.feature.home.util.LocalRecordAppLaunch
-import com.eblan.launcher.feature.home.util.createApplicationFolderPreviewOverlay
 import com.eblan.launcher.feature.home.util.getBackgroundColor
 import com.eblan.launcher.feature.home.util.getFolderBorderColor
 import com.eblan.launcher.feature.home.util.getGridItemBackgroundColor
@@ -88,6 +87,7 @@ import com.eblan.launcher.feature.home.util.getLabel
 import com.eblan.launcher.feature.home.util.getTextColorFromBackgroundColor
 import com.eblan.launcher.feature.home.util.getVerticalArrangement
 import com.eblan.launcher.ui.local.LocalLauncherApps
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun InteractiveFolderEblanApplicationInfoItem(
@@ -125,7 +125,7 @@ internal fun InteractiveFolderEblanApplicationInfoItem(
     onDismiss: () -> Unit,
     onLongPressFolderEblanApplicationInfoGridItem: (
         folderEblanApplicationInfoGridItem: FolderEblanApplicationInfoGridItem,
-        overlayContent: OverlayContent,
+        imageBitmap: ImageBitmap?,
         intOffset: IntOffset,
         intSize: IntSize,
         sharedElementKey: SharedElementKey,
@@ -332,7 +332,7 @@ private fun InteractiveEblanApplicationInfoItem(
     onDismiss: () -> Unit,
     onLongPressFolderEblanApplicationInfoGridItem: (
         folderEblanApplicationInfoGridItem: FolderEblanApplicationInfoGridItem,
-        overlayContent: OverlayContent,
+        imageBitmap: ImageBitmap?,
         intOffset: IntOffset,
         intSize: IntSize,
         sharedElementKey: SharedElementKey,
@@ -345,20 +345,13 @@ private fun InteractiveEblanApplicationInfoItem(
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val currentOnRecordAppLaunch by rememberUpdatedState(onRecordAppLaunch)
 
+    val scope = rememberCoroutineScope()
+
     val itemAlpha = if (hasInteraction) 0f else 1f
 
-    var intOffset by remember { mutableStateOf(IntOffset.Zero) }
-    var intSize by remember { mutableStateOf(IntSize.Zero) }
+    val coordinatesHolder = remember { LayoutCoordinatesHolder() }
 
-    val left = intOffset.x + leftPadding
-    val top = intOffset.y + topPadding
-
-    val sourceBounds = Rect(
-        left,
-        top,
-        left + intSize.width,
-        top + intSize.height,
-    )
+    val graphicsLayerCaptureState = rememberGraphicsLayerCaptureState()
 
     val iconPath = getIconPath(
         iconPackFilePath = iconPackFilePath,
@@ -373,7 +366,6 @@ private fun InteractiveEblanApplicationInfoItem(
             .size(Size.ORIGINAL)
             .build()
     }
-    val currentIconImageRequest by rememberUpdatedState(iconImageRequest)
 
     Column(
         modifier = modifier
@@ -391,6 +383,17 @@ private fun InteractiveEblanApplicationInfoItem(
                     pointerInput(Unit) {
                         detectTapGestures(
                             onTap = {
+                                val intOffset = coordinatesHolder.positionInRootOrZero()
+                                val intSize = coordinatesHolder.sizeOrZero()
+                                val left = intOffset.x + leftPadding
+                                val top = intOffset.y + topPadding
+                                val sourceBounds = Rect(
+                                    left,
+                                    top,
+                                    left + intSize.width,
+                                    top + intSize.height,
+                                )
+
                                 if (launcherApps.startMainActivity(
                                         serialNumber = data.serialNumber,
                                         componentName = data.componentName,
@@ -406,15 +409,22 @@ private fun InteractiveEblanApplicationInfoItem(
                                 currentOnDismiss()
                             },
                             onLongPress = {
-                                keyboardController?.hide()
+                                val intOffset = coordinatesHolder.positionInRootOrZero()
+                                val intSize = coordinatesHolder.sizeOrZero()
 
-                                onLongPressFolderEblanApplicationInfoGridItem(
-                                    folderEblanApplicationInfoGridItem,
-                                    OverlayContent.Icon(model = currentIconImageRequest),
-                                    intOffset,
-                                    intSize,
-                                    sharedElementKey,
-                                )
+                                scope.launch {
+                                    val imageBitmap = graphicsLayerCaptureState.capture()
+
+                                    keyboardController?.hide()
+
+                                    onLongPressFolderEblanApplicationInfoGridItem(
+                                        folderEblanApplicationInfoGridItem,
+                                        imageBitmap,
+                                        intOffset,
+                                        intSize,
+                                        sharedElementKey,
+                                    )
+                                }
                             },
                         )
                     }
@@ -431,11 +441,7 @@ private fun InteractiveEblanApplicationInfoItem(
             modifier = Modifier
                 .size(iconSize)
                 .padding(iconPadding)
-                .onGloballyPositioned { currentLayoutCoordinates ->
-                    intOffset = currentLayoutCoordinates.positionInRoot().round()
-
-                    intSize = currentLayoutCoordinates.size
-                }
+                .captureLayoutCoordinates(coordinatesHolder)
                 .gridItemSharedElement(
                     // Transition State
                     sharedTransitionScope = sharedTransitionScope,
@@ -444,7 +450,8 @@ private fun InteractiveEblanApplicationInfoItem(
                     enabled = animations && !isInProgress,
                     visible = !isScrollInProgress && !hasInteraction,
                 )
-                .alpha(itemAlpha),
+                .alpha(itemAlpha)
+                .captureGraphicsLayer(graphicsLayerCaptureState),
         )
 
         Text(
@@ -503,7 +510,7 @@ private fun InteractiveNestedFolderEblanApplicationInfoItem(
     // Callbacks
     onLongPressFolderEblanApplicationInfoGridItem: (
         folderEblanApplicationInfoGridItem: FolderEblanApplicationInfoGridItem,
-        overlayContent: OverlayContent,
+        imageBitmap: ImageBitmap?,
         intOffset: IntOffset,
         intSize: IntSize,
         sharedElementKey: SharedElementKey,
@@ -513,12 +520,12 @@ private fun InteractiveNestedFolderEblanApplicationInfoItem(
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
+    val scope = rememberCoroutineScope()
+
     val maxLines = if (gridItemSettings.singleLineLabel) 1 else Int.MAX_VALUE
 
     val textAlpha = if (hasInteraction) 0f else 1f
     val iconAlpha = if (hasInteraction || isVisibleFolder) 0f else 1f
-    val surfaceColor = MaterialTheme.colorScheme.surface
-    val onSurfaceColor = MaterialTheme.colorScheme.onSurface
     val icon = data.icon
     val iconImageRequest = remember(context, icon) {
         icon?.let { currentIcon ->
@@ -530,38 +537,9 @@ private fun InteractiveNestedFolderEblanApplicationInfoItem(
         }
     }
 
-    val currentCreateOverlayContent by rememberUpdatedState {
-        if (iconImageRequest != null) {
-            OverlayContent.Icon(model = iconImageRequest)
-        } else {
-            createApplicationFolderPreviewOverlay(
-                context = context,
-                previewFolderEblanApplicationInfoGridItems = previewNestedFolderEblanApplicationInfoGridItems,
-                iconPackFilePaths = iconPackFilePaths,
-                gridItemTextColor = gridItemSettings.textColor,
-                gridItemCustomTextColor = gridItemSettings.customTextColor,
-                folderCornerRadius = folderCornerRadius,
-                folderBorderWidth = folderBorderWidth,
-                folderBorderColor = getFolderBorderColor(
-                    folderBorderColor = folderBorderColor,
-                    customFolderBorderColor = customFolderBorderColor,
-                ),
-                folderBackgroundColor = folderBackgroundColor,
-                customFolderBackgroundColor = customFolderBackgroundColor,
-                resolvedFolderBackgroundColor = getBackgroundColor(
-                    backgroundColor = folderBackgroundColor,
-                    customBackgroundColor = customFolderBackgroundColor,
-                    defaultColor = surfaceColor,
-                ),
-                systemTextColor = systemTextColor,
-                systemCustomTextColor = systemCustomTextColor,
-                defaultFolderIconTint = onSurfaceColor,
-            )
-        }
-    }
+    val graphicsLayerCaptureState = rememberGraphicsLayerCaptureState()
 
-    var intOffset by remember { mutableStateOf(IntOffset.Zero) }
-    var intSize by remember { mutableStateOf(IntSize.Zero) }
+    val coordinatesHolder = remember { LayoutCoordinatesHolder() }
 
     Column(
         modifier = modifier
@@ -579,6 +557,9 @@ private fun InteractiveNestedFolderEblanApplicationInfoItem(
                     pointerInput(Unit) {
                         detectTapGestures(
                             onTap = {
+                                val intOffset = coordinatesHolder.positionInRootOrZero()
+                                val intSize = coordinatesHolder.sizeOrZero()
+
                                 onTapFolderEblanApplicationInfoItem(
                                     FolderEntry(
                                         id = folderEblanApplicationInfoGridItem.id,
@@ -591,15 +572,22 @@ private fun InteractiveNestedFolderEblanApplicationInfoItem(
                                 )
                             },
                             onLongPress = {
-                                keyboardController?.hide()
+                                val intOffset = coordinatesHolder.positionInRootOrZero()
+                                val intSize = coordinatesHolder.sizeOrZero()
 
-                                onLongPressFolderEblanApplicationInfoGridItem(
-                                    folderEblanApplicationInfoGridItem,
-                                    currentCreateOverlayContent(),
-                                    intOffset,
-                                    intSize,
-                                    sharedElementKey,
-                                )
+                                scope.launch {
+                                    val imageBitmap = graphicsLayerCaptureState.capture()
+
+                                    keyboardController?.hide()
+
+                                    onLongPressFolderEblanApplicationInfoGridItem(
+                                        folderEblanApplicationInfoGridItem,
+                                        imageBitmap,
+                                        intOffset,
+                                        intSize,
+                                        sharedElementKey,
+                                    )
+                                }
                             },
                         )
                     }
@@ -614,11 +602,7 @@ private fun InteractiveNestedFolderEblanApplicationInfoItem(
             Modifier
                 .size(iconSize)
                 .padding(iconPadding)
-                .onGloballyPositioned { currentLayoutCoordinates ->
-                    intOffset = currentLayoutCoordinates.positionInRoot().round()
-
-                    intSize = currentLayoutCoordinates.size
-                }
+                .captureLayoutCoordinates(coordinatesHolder)
                 .gridItemSharedElement(
                     // Transition State
                     sharedTransitionScope = sharedTransitionScope,
@@ -628,6 +612,7 @@ private fun InteractiveNestedFolderEblanApplicationInfoItem(
                     visible = !isScrollInProgress && !hasInteraction,
                 )
                 .alpha(iconAlpha)
+                .captureGraphicsLayer(graphicsLayerCaptureState)
 
         if (iconImageRequest != null) {
             AsyncImage(

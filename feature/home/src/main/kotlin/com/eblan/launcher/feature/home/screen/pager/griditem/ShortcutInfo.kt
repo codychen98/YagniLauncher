@@ -31,10 +31,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -51,15 +53,15 @@ import coil3.size.Size
 import com.eblan.launcher.domain.model.grid.GridItem
 import com.eblan.launcher.domain.model.grid.GridItemData
 import com.eblan.launcher.domain.model.grid.GridItemSettings
-import com.eblan.launcher.domain.model.grid.LayoutType
 import com.eblan.launcher.domain.model.userdata.EblanActionType
 import com.eblan.launcher.feature.home.component.GridItemLayoutType
 import com.eblan.launcher.feature.home.component.LayoutCoordinatesHolder
+import com.eblan.launcher.feature.home.component.captureGraphicsLayer
 import com.eblan.launcher.feature.home.component.captureLayoutCoordinates
 import com.eblan.launcher.feature.home.component.gridItemSharedElement
+import com.eblan.launcher.feature.home.component.rememberGraphicsLayerCaptureState
 import com.eblan.launcher.feature.home.component.swipeGestures
 import com.eblan.launcher.feature.home.component.whiteBox
-import com.eblan.launcher.feature.home.model.OverlayContent
 import com.eblan.launcher.feature.home.model.SharedElementKey
 import com.eblan.launcher.feature.home.util.LocalRecordAppLaunch
 import com.eblan.launcher.feature.home.util.getGridItemBackgroundColor
@@ -68,6 +70,7 @@ import com.eblan.launcher.feature.home.util.getGridItemLabel
 import com.eblan.launcher.feature.home.util.handleEblanAction
 import com.eblan.launcher.ui.local.LocalLauncherApps
 import com.eblan.launcher.ui.local.LocalStatusBarManager
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun InteractiveShortcutInfoGridItem(
@@ -101,7 +104,7 @@ internal fun InteractiveShortcutInfoGridItem(
     onOpenAppDrawer: () -> Unit,
     onLongPressGridItem: (
         gridItem: GridItem,
-        overlayContent: OverlayContent,
+        imageBitmap: ImageBitmap?,
         intOffset: IntOffset,
         intSize: IntSize,
         sharedElementKey: SharedElementKey,
@@ -112,10 +115,15 @@ internal fun InteractiveShortcutInfoGridItem(
     val onRecordAppLaunch = LocalRecordAppLaunch.current
     val context = LocalContext.current
 
+    val scope = rememberCoroutineScope()
+
     val coordinatesHolder = remember { LayoutCoordinatesHolder() }
 
-    val overlayAlpha = if (hasShortcutHostPermission && data.isEnabled) 1f else 0.3f
-    val alpha = if (hasInteraction) 0f else overlayAlpha
+    val graphicsLayerCaptureState = rememberGraphicsLayerCaptureState()
+
+    val visibilityAlpha = if (hasInteraction) 0f else 1f
+    val contentAlpha = if (hasShortcutHostPermission && data.isEnabled) 1f else 0.3f
+    val alpha = visibilityAlpha * contentAlpha
 
     val iconPath = getGridItemIconPath(data = data)
     val iconImageRequest = remember(
@@ -139,22 +147,6 @@ internal fun InteractiveShortcutInfoGridItem(
     val currentOnOpenAppDrawer by rememberUpdatedState(onOpenAppDrawer)
     val currentOnLongPressGridItem by rememberUpdatedState(onLongPressGridItem)
     val currentOnRecordAppLaunch by rememberUpdatedState(onRecordAppLaunch)
-    val currentCreateOverlayContent by rememberUpdatedState {
-        if (gridItemSettings.layoutType == LayoutType.LabelOnly) {
-            OverlayContent.Label(
-                text = label,
-                color = textColor,
-                fontSize = gridItemSettings.textSize.sp,
-                maxLines = maxLines,
-                alpha = overlayAlpha,
-            )
-        } else {
-            OverlayContent.Icon(
-                model = iconImageRequest,
-                alpha = overlayAlpha,
-            )
-        }
-    }
 
     val itemModifier = modifier
         .fillMaxSize()
@@ -192,13 +184,18 @@ internal fun InteractiveShortcutInfoGridItem(
                             null
                         },
                         onLongPress = {
-                            currentOnLongPressGridItem(
-                                gridItem,
-                                currentCreateOverlayContent(),
-                                coordinatesHolder.positionInRootOrZero(),
-                                coordinatesHolder.sizeOrZero(),
-                                sharedElementKey,
-                            )
+                            val intOffset = coordinatesHolder.positionInRootOrZero()
+                            val intSize = coordinatesHolder.sizeOrZero()
+
+                            scope.launch {
+                                currentOnLongPressGridItem(
+                                    gridItem,
+                                    graphicsLayerCaptureState.capture(),
+                                    intOffset,
+                                    intSize,
+                                    sharedElementKey,
+                                )
+                            }
                         },
                         onTap = {
                             if (
@@ -238,21 +235,25 @@ internal fun InteractiveShortcutInfoGridItem(
             visible = !hasInteraction,
             isTarget = isSharedElementTarget,
         )
-        .graphicsLayer {
-            this.alpha = alpha
-        }
+        .captureGraphicsLayer(graphicsLayerCaptureState)
 
     val iconContent: @Composable () -> Unit = {
         Box(
             modifier = Modifier
                 .size(gridItemSettings.iconSize.dp)
-                .padding(gridItemSettings.iconPadding.dp),
+                .padding(gridItemSettings.iconPadding.dp)
+                .graphicsLayer {
+                    this.alpha = visibilityAlpha
+                },
         ) {
             AsyncImage(
                 model = iconImageRequest,
                 modifier = Modifier
                     .matchParentSize()
-                    .then(sharedElementModifier),
+                    .then(sharedElementModifier)
+                    .graphicsLayer {
+                        this.alpha = contentAlpha
+                    },
                 contentDescription = null,
             )
 
@@ -261,7 +262,7 @@ internal fun InteractiveShortcutInfoGridItem(
                 modifier = Modifier
                     .size((gridItemSettings.iconSize * 0.25).dp)
                     .graphicsLayer {
-                        this.alpha = alpha
+                        this.alpha = contentAlpha
                     }
                     .align(Alignment.BottomEnd),
                 contentDescription = null,
@@ -289,7 +290,13 @@ internal fun InteractiveShortcutInfoGridItem(
         Text(
             modifier = Modifier
                 .padding(gridItemSettings.textPadding.dp)
-                .then(sharedElementModifier),
+                .graphicsLayer {
+                    this.alpha = visibilityAlpha
+                }
+                .then(sharedElementModifier)
+                .graphicsLayer {
+                    this.alpha = contentAlpha
+                },
             text = label,
             color = textColor,
             textAlign = TextAlign.Center,

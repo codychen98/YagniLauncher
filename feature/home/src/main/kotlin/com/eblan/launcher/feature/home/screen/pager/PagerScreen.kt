@@ -143,6 +143,7 @@ import com.eblan.launcher.ui.local.LocalPinItemRequest
 import com.eblan.launcher.ui.local.LocalUserManager
 import com.eblan.launcher.ui.settings.produceIsNotificationAccessGrantedState
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.debounce
@@ -345,6 +346,7 @@ internal fun PagerScreen(
         // Settings
         gestureSettings = gestureSettings,
         wallpaperScroll = homeSettings.wallpaperScroll,
+        lockMovement = lockMovement,
         pageCount = homeSettings.pageCount,
         infiniteScroll = homeSettings.infiniteScroll,
         initialPage = homeSettings.initialPage,
@@ -544,13 +546,13 @@ internal fun PagerScreen(
     }
 
     val isVisibleSparkle =
-        moveGridItemResult != null &&
+        !lockMovement &&
+            moveGridItemResult != null &&
             (
                 pagerScreenState.drag == Drag.Dragging ||
                     (
                         isVisibleOverlay &&
-                            pagerScreenState.isDragging &&
-                            !lockMovement
+                            pagerScreenState.isDragging
                         )
                 ) &&
             !isVisibleFolderGridItems &&
@@ -599,7 +601,12 @@ internal fun PagerScreen(
         onShortcutsChanged = onShortcutsChanged,
     )
 
-    LaunchedEffect(pagerScreenState) {
+    LaunchedEffect(
+        key1 = pagerScreenState,
+        key2 = lockMovement,
+    ) {
+        if (lockMovement) return@LaunchedEffect
+
         snapshotFlow { pagerScreenState.dragIntOffset }.collect { currentDragIntOffset ->
             handleDragGridItem(
                 // Grid Dimensions
@@ -647,6 +654,7 @@ internal fun PagerScreen(
                 isDragging = pagerScreenState.isDragging,
                 dragIntOffset = currentDragIntOffset,
                 associate = pagerScreenState.associate,
+                lockMovement = currentLockMovement,
                 // Layout
                 screenWidth = currentScreenWidth,
                 density = density,
@@ -663,7 +671,10 @@ internal fun PagerScreen(
     LaunchedEffect(
         key1 = pagerScreenState.drag,
         key2 = pagerScreenState,
+        key3 = lockMovement,
     ) {
+        if (lockMovement) return@LaunchedEffect
+
         handleDropGridItem(
             // Context and Environment
             context = context,
@@ -685,7 +696,7 @@ internal fun PagerScreen(
             gridItemSource = currentGridItemSource.value,
             isDragging = pagerScreenState.isDragging,
             moveGridItemResult = currentMoveGridItemResult.value,
-            lockMovement = lockMovement,
+            lockMovement = currentLockMovement,
             isVisibleOverlay = currentIsVisibleOverlay.value,
             // Grid and Layout Callbacks
             onResetGridAfterDeleteGridItem = onResetGridAfterDeleteGridItem,
@@ -702,6 +713,18 @@ internal fun PagerScreen(
             onUpdateWidgetGridItem = pagerScreenState::updateWidgetGridItem,
             onUpdateIsVisibleOverlay = onUpdateIsVisibleOverlay,
         )
+
+        if (!currentIsVisibleOverlay.value &&
+            (pagerScreenState.drag == Drag.End || pagerScreenState.drag == Drag.Cancel)
+        ) {
+            delay(500.milliseconds)
+
+            if (!currentIsVisibleOverlay.value &&
+                (pagerScreenState.drag == Drag.End || pagerScreenState.drag == Drag.Cancel)
+            ) {
+                pagerScreenState.updateDrag(Drag.None)
+            }
+        }
     }
 
     LaunchedEffect(pagerScreenState.widgetGridItem) {
@@ -851,32 +874,37 @@ internal fun PagerScreen(
         modifier = modifier
             .fillMaxSize()
             .captureLayoutCoordinates(sharedTransitionLayoutCoordinatesHolder)
-            .pointerInput(pagerScreenState) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { pointerOffset ->
-                        val rootPointerOffset =
-                            requireNotNull(sharedTransitionLayoutCoordinatesHolder.coordinates)
-                                .localToRoot(pointerOffset)
+            .run {
+                if (!lockMovement) {
+                    pointerInput(pagerScreenState) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { pointerOffset ->
+                                val rootPointerOffset =
+                                    requireNotNull(sharedTransitionLayoutCoordinatesHolder.coordinates)
+                                        .localToRoot(pointerOffset)
 
-                        pagerScreenState.dragStart(rootPointerOffset)
-                    },
-                    onDragEnd = {
-                        pagerScreenState.updateDrag(Drag.End)
-                    },
-                    onDragCancel = {
-                        pagerScreenState.updateDrag(Drag.Cancel)
-                    },
-                    onDrag = { _, dragAmount ->
-                        pagerScreenState.drag(dragAmount)
-                    },
-                )
-            }
-            .dragAndDropTarget(
-                shouldStartDragAndDrop = { currentDragAndDropEvent ->
-                    currentDragAndDropEvent.mimeTypes().contains(ClipDescription.MIMETYPE_TEXT_PLAIN)
-                },
-                target = pagerScreenState.target,
-            ),
+                                pagerScreenState.dragStart(rootPointerOffset)
+                            },
+                            onDragEnd = {
+                                pagerScreenState.updateDrag(Drag.End)
+                            },
+                            onDragCancel = {
+                                pagerScreenState.updateDrag(Drag.Cancel)
+                            },
+                            onDrag = { _, dragAmount ->
+                                pagerScreenState.drag(dragAmount)
+                            },
+                        )
+                    }.dragAndDropTarget(
+                        shouldStartDragAndDrop = { currentDragAndDropEvent ->
+                            currentDragAndDropEvent.mimeTypes().contains(ClipDescription.MIMETYPE_TEXT_PLAIN)
+                        },
+                        target = pagerScreenState.target,
+                    )
+                } else {
+                    this
+                }
+            },
     ) {
         Column(
             modifier = Modifier
@@ -1016,11 +1044,11 @@ internal fun PagerScreen(
                                     )
                                 },
                                 onResetGrid = onResetGrid,
-                                onLongPressGridItem = { gridItem, overlayContent, intOffset, intSize, sharedElementKey ->
+                                onLongPressGridItem = { gridItem, imageBitmap, intOffset, intSize, sharedElementKey ->
                                     pagerScreenState.longPressGridItem(
                                         // Grid item details
                                         gridItem = gridItem,
-                                        overlayContent = overlayContent,
+                                        imageBitmap = imageBitmap,
                                         newSharedElementKey = sharedElementKey,
                                         // Grid item position and size
                                         intOffset = intOffset,
@@ -1199,11 +1227,11 @@ internal fun PagerScreen(
                                         )
                                     },
                                     onResetGrid = onResetGrid,
-                                    onLongPressGridItem = { gridItem, overlayContent, intOffset, intSize, sharedElementKey ->
+                                    onLongPressGridItem = { gridItem, imageBitmap, intOffset, intSize, sharedElementKey ->
                                         pagerScreenState.longPressGridItem(
                                             // Grid item details
                                             gridItem = gridItem,
-                                            overlayContent = overlayContent,
+                                            imageBitmap = imageBitmap,
                                             newSharedElementKey = sharedElementKey,
                                             // Grid item position and size
                                             intOffset = intOffset,
@@ -1305,6 +1333,7 @@ internal fun PagerScreen(
             appDrawerSettings = appDrawerSettings,
             hasSystemFeatureAppWidgets = hasSystemFeatureAppWidgets,
             hasShortcutHostPermission = hasShortcutHostPermission,
+            lockMovement = lockMovement,
             // Data
             gridItems = gridItems,
             eblanAppWidgetProviderInfosGroup = eblanAppWidgetProviderInfosGroup,
@@ -1337,13 +1366,14 @@ internal fun PagerScreen(
         )
 
         OverlayImage(
-            // Overlay Content
-            overlayContent = pagerScreenState.overlayContent,
+            // Overlay Image
+            overlayImageBitmap = pagerScreenState.overlayImageBitmap,
             overlayIntOffset = pagerScreenState.overlayIntOffset,
             overlayIntSize = pagerScreenState.overlayIntSize,
             // Overlay State
             isVisibleOverlay = isVisibleOverlay,
             animations = animations,
+            lockMovement = lockMovement,
             // Screen Dimensions
             screenWidth = screenWidth,
             // Shared Element

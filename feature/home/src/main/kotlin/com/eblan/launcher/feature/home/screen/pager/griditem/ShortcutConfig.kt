@@ -30,10 +30,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -50,15 +52,15 @@ import coil3.size.Size
 import com.eblan.launcher.domain.model.grid.GridItem
 import com.eblan.launcher.domain.model.grid.GridItemData
 import com.eblan.launcher.domain.model.grid.GridItemSettings
-import com.eblan.launcher.domain.model.grid.LayoutType
 import com.eblan.launcher.domain.model.userdata.EblanActionType
 import com.eblan.launcher.feature.home.component.GridItemLayoutType
 import com.eblan.launcher.feature.home.component.LayoutCoordinatesHolder
+import com.eblan.launcher.feature.home.component.captureGraphicsLayer
 import com.eblan.launcher.feature.home.component.captureLayoutCoordinates
 import com.eblan.launcher.feature.home.component.gridItemSharedElement
+import com.eblan.launcher.feature.home.component.rememberGraphicsLayerCaptureState
 import com.eblan.launcher.feature.home.component.swipeGestures
 import com.eblan.launcher.feature.home.component.whiteBox
-import com.eblan.launcher.feature.home.model.OverlayContent
 import com.eblan.launcher.feature.home.model.SharedElementKey
 import com.eblan.launcher.feature.home.util.LocalRecordAppLaunch
 import com.eblan.launcher.feature.home.util.getGridItemBackgroundColor
@@ -67,6 +69,7 @@ import com.eblan.launcher.feature.home.util.getGridItemLabel
 import com.eblan.launcher.feature.home.util.handleEblanAction
 import com.eblan.launcher.ui.local.LocalLauncherApps
 import com.eblan.launcher.ui.local.LocalStatusBarManager
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun InteractiveShortcutConfigGridItem(
@@ -98,7 +101,7 @@ internal fun InteractiveShortcutConfigGridItem(
     onOpenAppDrawer: () -> Unit,
     onLongPressGridItem: (
         gridItem: GridItem,
-        overlayContent: OverlayContent,
+        imageBitmap: ImageBitmap?,
         intOffset: IntOffset,
         intSize: IntSize,
         sharedElementKey: SharedElementKey,
@@ -109,7 +112,11 @@ internal fun InteractiveShortcutConfigGridItem(
     val onRecordAppLaunch = LocalRecordAppLaunch.current
     val context = LocalContext.current
 
+    val scope = rememberCoroutineScope()
+
     val coordinatesHolder = remember { LayoutCoordinatesHolder() }
+
+    val graphicsLayerCaptureState = rememberGraphicsLayerCaptureState()
 
     val alpha = if (hasInteraction) 0f else 1f
 
@@ -129,19 +136,6 @@ internal fun InteractiveShortcutConfigGridItem(
             .build()
     }
     val label = getGridItemLabel(data).toString()
-
-    val currentCreateOverlayContent by rememberUpdatedState {
-        if (gridItemSettings.layoutType == LayoutType.LabelOnly) {
-            OverlayContent.Label(
-                text = label,
-                color = textColor,
-                fontSize = gridItemSettings.textSize.sp,
-                maxLines = maxLines,
-            )
-        } else {
-            OverlayContent.Icon(model = iconImageRequest)
-        }
-    }
 
     val itemModifier = modifier
         .fillMaxSize()
@@ -179,13 +173,20 @@ internal fun InteractiveShortcutConfigGridItem(
                             null
                         },
                         onLongPress = {
-                            currentOnLongPressGridItem(
-                                gridItem,
-                                currentCreateOverlayContent(),
-                                coordinatesHolder.positionInRootOrZero(),
-                                coordinatesHolder.sizeOrZero(),
-                                sharedElementKey,
-                            )
+                            val intOffset = coordinatesHolder.positionInRootOrZero()
+                            val intSize = coordinatesHolder.sizeOrZero()
+
+                            scope.launch {
+                                val imageBitmap = graphicsLayerCaptureState.capture()
+
+                                currentOnLongPressGridItem(
+                                    gridItem,
+                                    imageBitmap,
+                                    intOffset,
+                                    intSize,
+                                    sharedElementKey,
+                                )
+                            }
                         },
                         onTap = {
                             data.shortcutIntentUri?.let { currentShortcutIntentUri ->
@@ -217,6 +218,7 @@ internal fun InteractiveShortcutConfigGridItem(
             visible = !hasInteraction,
             isTarget = isSharedElementTarget,
         )
+        .captureGraphicsLayer(graphicsLayerCaptureState)
 
     val iconContent: @Composable () -> Unit = {
         AsyncImage(
@@ -225,10 +227,10 @@ internal fun InteractiveShortcutConfigGridItem(
             modifier = Modifier
                 .size(gridItemSettings.iconSize.dp)
                 .padding(gridItemSettings.iconPadding.dp)
-                .then(sharedElementModifier)
                 .graphicsLayer {
                     this.alpha = alpha
-                },
+                }
+                .then(sharedElementModifier),
         )
     }
 
@@ -252,10 +254,10 @@ internal fun InteractiveShortcutConfigGridItem(
         Text(
             modifier = Modifier
                 .padding(gridItemSettings.textPadding.dp)
-                .then(sharedElementModifier)
                 .graphicsLayer {
                     this.alpha = alpha
-                },
+                }
+                .then(sharedElementModifier),
             text = label,
             color = textColor,
             textAlign = TextAlign.Center,

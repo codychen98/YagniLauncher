@@ -41,6 +41,7 @@ internal fun PagerScreenPopups(
     appDrawerSettings: AppDrawerSettings,
     hasSystemFeatureAppWidgets: Boolean,
     hasShortcutHostPermission: Boolean,
+    lockMovement: Boolean,
     // Data
     gridItems: List<GridItem>,
     eblanAppWidgetProviderInfosGroup: Map<String, List<EblanAppWidgetProviderInfo>>,
@@ -130,6 +131,7 @@ internal fun PagerScreenPopups(
             eblanAppWidgetProviderInfosGroup = eblanAppWidgetProviderInfosGroup,
             eblanShortcutInfosGroup = eblanShortcutInfosGroup,
             hasShortcutHostPermission = hasShortcutHostPermission,
+            lockMovement = lockMovement,
             // Callbacks
             onDeleteGridItem = onDeleteGridItem,
             onDismissRequest = pagerScreenState::dismissGridItemMenu,
@@ -140,11 +142,11 @@ internal fun PagerScreenPopups(
             },
             onResize = onUpdateResizeGridItem,
             onWidgets = pagerScreenState::openAppWidgetScreen,
-            onDragShortcutInfo = { gridItem, overlayContent, intOffset, intSize, sharedElementKey ->
+            onDragShortcutInfo = { gridItem, imageBitmap, intOffset, intSize, sharedElementKey ->
                 pagerScreenState.dragShortcutInfoFromGridItemMenu(
                     // Drag source information
                     gridItem = gridItem,
-                    overlayContent = overlayContent,
+                    imageBitmap = imageBitmap,
                     intOffset = intOffset,
                     intSize = intSize,
                     newSharedElementKey = sharedElementKey,
@@ -164,6 +166,7 @@ internal fun PagerScreenPopups(
             // State
             hasSystemFeatureAppWidgets = hasSystemFeatureAppWidgets,
             isEnableDock = homeSettings.enableDock,
+            lockMovement = lockMovement,
             popupSettingsIntOffset = pagerScreenState.settingsMenuIntOffset,
             // Actions
             onDismissRequest = pagerScreenState::dismissSettingsMenu,
@@ -183,6 +186,7 @@ internal fun PagerScreenPopups(
             hasShortcutHostPermission = hasShortcutHostPermission,
             isVisibleOverlay = isVisibleOverlay,
             isCloseFolderGridItemPopup = pagerScreenState.isCloseFolderGridItemMenu,
+            lockMovement = lockMovement,
             // Popup Layout
             popupIntOffset = pagerScreenState.menuIntOffset,
             popupIntSize = pagerScreenState.menuIntSize,
@@ -200,11 +204,11 @@ internal fun PagerScreenPopups(
                 onEditGridItem(id)
             },
             onWidgets = pagerScreenState::openAppWidgetScreen,
-            onDragShortcutInfo = { gridItem, overlayContent, intOffset, intSize, sharedElementKey ->
+            onDragShortcutInfo = { gridItem, imageBitmap, intOffset, intSize, sharedElementKey ->
                 pagerScreenState.dragShortcutInfoFromFolderGridItemMenu(
                     // Grid item details
                     gridItem = gridItem,
-                    overlayContent = overlayContent,
+                    imageBitmap = imageBitmap,
                     intOffset = intOffset,
                     intSize = intSize,
                     // Shared element key
@@ -230,6 +234,7 @@ internal fun PagerScreenPopups(
             hasShortcutHostPermission = hasShortcutHostPermission,
             isVisibleOverlay = isVisibleOverlay,
             isCloseEblanApplicationInfoMenu = pagerScreenState.isCloseEblanApplicationInfoMenu,
+            lockMovement = lockMovement,
             // Layout and Positioning
             popupIntOffset = pagerScreenState.menuIntOffset,
             popupIntSize = pagerScreenState.menuIntSize,
@@ -239,11 +244,11 @@ internal fun PagerScreenPopups(
             onDismissScreen = pagerScreenState::dismissApplicationScreen,
             onEditApplicationInfo = onEditApplicationInfo,
             onWidgets = pagerScreenState::openAppWidgetScreen,
-            onDragShortcutInfo = { gridItem, overlayContent, intOffset, intSize, sharedElementKey ->
+            onDragShortcutInfo = { gridItem, imageBitmap, intOffset, intSize, sharedElementKey ->
                 pagerScreenState.dragShortcutInfoFromApplicationMenu(
                     // Drag information
                     gridItem = gridItem,
-                    overlayContent = overlayContent,
+                    imageBitmap = imageBitmap,
                     intOffset = intOffset,
                     intSize = intSize,
                     newSharedElementKey = sharedElementKey,
@@ -304,6 +309,7 @@ internal fun PagerScreenPopups(
             hasShortcutHostPermission = hasShortcutHostPermission,
             isVisibleOverlay = isVisibleOverlay,
             isCloseFolderEblanApplicationInfoGridItemMenu = pagerScreenState.isCloseFolderEblanApplicationInfoGridItemMenu,
+            lockMovement = lockMovement,
             // Actions
             onDismissRequest = pagerScreenState::dismissFolderEblanApplicationInfoGridItemMenu,
             onDismissScreen = {
@@ -315,11 +321,11 @@ internal fun PagerScreenPopups(
             onEditApplicationInfo = onEditApplicationInfo,
             onWidgets = pagerScreenState::openAppWidgetScreen,
             onDeleteFolderEblanApplicationInfoGridItems = onDeleteFolderEblanApplicationInfoGridItems,
-            onDragShortcutInfo = { gridItem, overlayContent, intOffset, intSize, sharedElementKey ->
+            onDragShortcutInfo = { gridItem, imageBitmap, intOffset, intSize, sharedElementKey ->
                 pagerScreenState.dragShortcutInfoFromFolderApplicationGridItemMenu(
                     // Grid item details
                     gridItem = gridItem,
-                    overlayContent = overlayContent,
+                    imageBitmap = imageBitmap,
                     intOffset = intOffset,
                     intSize = intSize,
                     // Shared element key

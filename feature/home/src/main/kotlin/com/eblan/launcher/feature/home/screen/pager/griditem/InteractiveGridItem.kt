@@ -25,16 +25,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.drawToBitmap
 import coil3.compose.AsyncImage
 import com.eblan.launcher.domain.model.folder.FolderEntry
 import com.eblan.launcher.domain.model.folder.FolderPopup
@@ -45,11 +45,12 @@ import com.eblan.launcher.domain.model.grid.MoveGridItemResult
 import com.eblan.launcher.domain.model.userdata.BackgroundColor
 import com.eblan.launcher.domain.model.userdata.TextColor
 import com.eblan.launcher.feature.home.component.LayoutCoordinatesHolder
+import com.eblan.launcher.feature.home.component.captureGraphicsLayer
 import com.eblan.launcher.feature.home.component.captureLayoutCoordinates
 import com.eblan.launcher.feature.home.component.gridItemSharedElement
+import com.eblan.launcher.feature.home.component.rememberGraphicsLayerCaptureState
 import com.eblan.launcher.feature.home.component.whiteBox
 import com.eblan.launcher.feature.home.model.Drag
-import com.eblan.launcher.feature.home.model.OverlayContent
 import com.eblan.launcher.feature.home.model.SharedElementKey
 import com.eblan.launcher.feature.home.util.getGridItemTextColor
 import com.eblan.launcher.feature.home.util.getHorizontalAlignment
@@ -58,6 +59,7 @@ import com.eblan.launcher.feature.home.util.getVerticalAlignment
 import com.eblan.launcher.feature.home.util.getVerticalArrangement
 import com.eblan.launcher.ui.local.LocalAppWidgetHost
 import com.eblan.launcher.ui.local.LocalAppWidgetManager
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun InteractiveGridItem(
@@ -106,7 +108,7 @@ internal fun InteractiveGridItem(
     onResetGrid: () -> Unit,
     onLongPressGridItem: (
         gridItem: GridItem,
-        overlayContent: OverlayContent,
+        imageBitmap: ImageBitmap?,
         intOffset: IntOffset,
         intSize: IntSize,
         sharedElementKey: SharedElementKey,
@@ -388,7 +390,7 @@ private fun InteractiveWidgetGridItem(
     // Callback
     onLongPressGridItem: (
         gridItem: GridItem,
-        overlayContent: OverlayContent,
+        imageBitmap: ImageBitmap?,
         intOffset: IntOffset,
         intSize: IntSize,
         sharedElementKey: SharedElementKey,
@@ -397,16 +399,19 @@ private fun InteractiveWidgetGridItem(
     val appWidgetHost = LocalAppWidgetHost.current
     val appWidgetManager = LocalAppWidgetManager.current
 
+    val scope = rememberCoroutineScope()
+
     val appWidgetInfo = remember(appWidgetManager, data.appWidgetId) {
         appWidgetManager.getAppWidgetInfo(data.appWidgetId)
     }
 
     val coordinatesHolder = remember { LayoutCoordinatesHolder() }
 
+    val graphicsLayerCaptureState = rememberGraphicsLayerCaptureState()
+
     val alpha = if (hasInteraction) 0f else 1f
 
     val currentOnLongPressGridItem by rememberUpdatedState(onLongPressGridItem)
-    val currentWidgetPreviewModel by rememberUpdatedState(data.preview ?: data.icon)
 
     Box(
         modifier = modifier
@@ -428,6 +433,7 @@ private fun InteractiveWidgetGridItem(
             .graphicsLayer {
                 this.alpha = alpha
             }
+            .captureGraphicsLayer(graphicsLayerCaptureState)
 
         if (appWidgetInfo != null) {
             AndroidView(
@@ -441,24 +447,20 @@ private fun InteractiveWidgetGridItem(
                 update = { currentAppWidgetHostView ->
                     if (!isVisibleOverlay) {
                         currentAppWidgetHostView.setOnLongClickListener {
-                            val overlayContent = if (
-                                currentAppWidgetHostView.width > 0 &&
-                                currentAppWidgetHostView.height > 0
-                            ) {
-                                OverlayContent.Bitmap(
-                                    imageBitmap = currentAppWidgetHostView.drawToBitmap().asImageBitmap(),
-                                )
-                            } else {
-                                OverlayContent.Icon(model = currentWidgetPreviewModel)
-                            }
+                            val intOffset = coordinatesHolder.positionInRootOrZero()
+                            val intSize = coordinatesHolder.sizeOrZero()
 
-                            currentOnLongPressGridItem(
-                                gridItem,
-                                overlayContent,
-                                coordinatesHolder.positionInRootOrZero(),
-                                coordinatesHolder.sizeOrZero(),
-                                sharedElementKey,
-                            )
+                            scope.launch {
+                                val imageBitmap = graphicsLayerCaptureState.capture()
+
+                                currentOnLongPressGridItem(
+                                    gridItem,
+                                    imageBitmap,
+                                    intOffset,
+                                    intSize,
+                                    sharedElementKey,
+                                )
+                            }
 
                             true
                         }
@@ -473,13 +475,20 @@ private fun InteractiveWidgetGridItem(
                     detectTapGestures(
                         onLongPress = if (!isVisibleOverlay) {
                             {
-                                currentOnLongPressGridItem(
-                                    gridItem,
-                                    OverlayContent.Icon(model = currentWidgetPreviewModel),
-                                    coordinatesHolder.positionInRootOrZero(),
-                                    coordinatesHolder.sizeOrZero(),
-                                    sharedElementKey,
-                                )
+                                val intOffset = coordinatesHolder.positionInRootOrZero()
+                                val intSize = coordinatesHolder.sizeOrZero()
+
+                                scope.launch {
+                                    val imageBitmap = graphicsLayerCaptureState.capture()
+
+                                    currentOnLongPressGridItem(
+                                        gridItem,
+                                        imageBitmap,
+                                        intOffset,
+                                        intSize,
+                                        sharedElementKey,
+                                    )
+                                }
                             }
                         } else {
                             null
